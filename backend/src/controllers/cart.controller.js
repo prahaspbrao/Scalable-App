@@ -31,23 +31,20 @@ export const addToCartController = async (req, res) => {
   try {
     const { productId, quantity } = req.body ?? {};
 
-    if (
-      typeof productId !== "string" ||
-      productId.trim() === "" ||
-      !Number.isInteger(quantity) ||
-      quantity <= 0
-    ) {
+    const isUUID = (value) =>
+      typeof value === "string" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        value,
+      );
+
+    if (!isUUID(productId) || !Number.isInteger(quantity) || quantity <= 0) {
       return res.status(400).json({
         success: false,
         message: "Valid productId and positive integer quantity are required",
       });
     }
 
-    const cartItem = await addToCart(
-      req.user.id,
-      productId,
-      quantity
-    );
+    const cartItem = await addToCart(req.user.id, productId, quantity);
 
     return res.status(201).json({
       success: true,
@@ -79,18 +76,20 @@ export const updateCartItemController = async (req, res) => {
     const { quantity } = req.body ?? {};
     const { productId } = req.params;
 
-    if (!Number.isInteger(quantity) || quantity <= 0) {
+    const isUUID = (value) =>
+      typeof value === "string" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        value,
+      );
+
+    if (!isUUID(productId) || !Number.isInteger(quantity) || quantity <= 0) {
       return res.status(400).json({
         success: false,
-        message: "Quantity must be a positive integer",
+        message: "Valid productId and positive integer quantity are required",
       });
     }
 
-    const cartItem = await updateCartItem(
-      req.user.id,
-      productId,
-      quantity
-    );
+    const cartItem = await updateCartItem(req.user.id, productId, quantity);
 
     return res.status(200).json({
       success: true,
@@ -121,10 +120,22 @@ export const updateCartItemController = async (req, res) => {
 // DELETE /api/v1/cart/:productId
 export const removeCartItemController = async (req, res) => {
   try {
-    const result = await removeCartItem(
-      req.user.id,
-      req.params.productId
-    );
+    const { productId } = req.params;
+
+    const isUUID = (value) =>
+      typeof value === "string" &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+        value,
+      );
+
+    if (!isUUID(productId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Valid productId is required",
+      });
+    }
+
+    const result = await removeCartItem(req.user.id, productId);
 
     return res.status(200).json({
       success: true,

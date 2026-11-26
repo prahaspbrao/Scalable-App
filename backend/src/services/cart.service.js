@@ -67,6 +67,14 @@ export const addToCart = async (userId, productId, quantity) => {
       create: { userId },
     });
 
+    // Lock this cart row to serialize concurrent cart mutations.
+    await tx.$queryRaw`
+  SELECT "id"
+  FROM "Cart"
+  WHERE "id" = ${cart.id}
+  FOR UPDATE;
+`;
+
     // 4. Check whether the product already exists in the cart
     const existingItem = await tx.cartItem.findUnique({
       where: {
@@ -138,6 +146,17 @@ export const getCart = async (userId) => {
               price: true,
               imageUrl: true,
               status: true,
+              category: {
+                select: {
+                  isActive: true,
+                },
+              },
+              inventory: {
+                select: {
+                  quantity: true,
+                  reserved: true,
+                },
+              },
             },
           },
         },
@@ -157,8 +176,33 @@ export const getCart = async (userId) => {
   }
 
   const items = cart.items.map((item) => {
-    const unitPrice = Number(item.product.price);
-    const itemSubtotal = unitPrice * item.quantity;
+    // Convert price to integer paise for precise calculations.
+    const unitPricePaise = Math.round(Number(item.product.price) * 100);
+
+    const itemSubtotalPaise = unitPricePaise * item.quantity;
+
+    // Convert back to rupees for the API response.
+    const unitPrice = unitPricePaise / 100;
+    const itemSubtotal = itemSubtotalPaise / 100;
+
+    const availableStock = item.product.inventory
+      ? item.product.inventory.quantity - item.product.inventory.reserved
+      : 0;
+
+    const isAvailable =
+      item.product.status === "ACTIVE" &&
+      item.product.category.isActive &&
+      availableStock >= item.quantity;
+
+    let availabilityMessage = "Available";
+
+    if (item.product.status !== "ACTIVE") {
+      availabilityMessage = "Product is inactive or archived";
+    } else if (!item.product.category.isActive) {
+      availabilityMessage = "Product category is inactive";
+    } else if (availableStock < item.quantity) {
+      availabilityMessage = "Insufficient stock";
+    }
 
     return {
       id: item.id,
@@ -170,17 +214,24 @@ export const getCart = async (userId) => {
       unitPrice,
       quantity: item.quantity,
       subtotal: Number(itemSubtotal.toFixed(2)),
+      availableStock,
+      isAvailable,
+      availabilityMessage,
     };
   });
 
-  const totalItems = items.reduce(
-    (total, item) => total + item.quantity,
-    0
+  const totalItems = items.reduce((total, item) => total + item.quantity, 0);
+  
+  // Calculate cart subtotal directly from database prices in paise.
+const subtotalPaise = cart.items.reduce((total, item) => {
+  const unitPricePaise = Math.round(
+    Number(item.product.price) * 100
   );
 
-  const subtotal = Number(
-    items.reduce((total, item) => total + item.subtotal, 0).toFixed(2)
-  );
+  return total + unitPricePaise * item.quantity;
+}, 0);
+
+const subtotal = subtotalPaise / 100;
 
   return {
     cartId: cart.id,
@@ -204,6 +255,14 @@ export const updateCartItem = async (userId, productId, quantity) => {
     if (!cart) {
       throw new Error("CART_NOT_FOUND");
     }
+
+    // Lock the cart before reading or modifying its items.
+    await tx.$queryRaw`
+  SELECT "id"
+  FROM "Cart"
+  WHERE "id" = ${cart.id}
+  FOR UPDATE;
+`;
 
     // Find the requested cart item
     const cartItem = await tx.cartItem.findUnique({
@@ -282,6 +341,14 @@ export const removeCartItem = async (userId, productId) => {
       throw new Error("CART_NOT_FOUND");
     }
 
+    // Lock the cart before modifying its items.
+    await tx.$queryRaw`
+  SELECT "id"
+  FROM "Cart"
+  WHERE "id" = ${cart.id}
+  FOR UPDATE;
+`;
+
     // Find the cart item
     const cartItem = await tx.cartItem.findUnique({
       where: {
@@ -320,6 +387,14 @@ export const clearCart = async (userId) => {
     if (!cart) {
       throw new Error("CART_NOT_FOUND");
     }
+
+    // Lock the cart before deleting its items.
+    await tx.$queryRaw`
+  SELECT "id"
+  FROM "Cart"
+  WHERE "id" = ${cart.id}
+  FOR UPDATE;
+`;
 
     // Delete all items belonging to this cart
     const result = await tx.cartItem.deleteMany({

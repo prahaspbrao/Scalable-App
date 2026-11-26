@@ -33,30 +33,46 @@ export const getInventoryByProductId = async (productId) => {
   };
 };
 
+
 export const updateInventory = async (productId, quantityChange) => {
+  if (!Number.isInteger(quantityChange)) {
+    throw new Error("INVALID_QUANTITY_CHANGE");
+  }
+
   return await prisma.$transaction(async (tx) => {
-    const inventory = await tx.inventory.findUnique({
-      where: { productId },
-    });
+    const updatedInventory = await tx.$queryRaw`
+      UPDATE "Inventory"
+      SET
+        "quantity" = "quantity" + ${quantityChange},
+        "updatedAt" = NOW()
+      WHERE
+        "productId" = ${productId}
+        AND ("quantity" + ${quantityChange}) >= "reserved"
+      RETURNING
+        "id",
+        "productId",
+        "quantity",
+        "reserved",
+        "createdAt",
+        "updatedAt";
+    `;
 
-    if (!inventory) {
-      throw new Error("INVENTORY_NOT_FOUND");
-    }
+    if (updatedInventory.length === 0) {
+      const inventory = await tx.inventory.findUnique({
+        where: { productId },
+      });
 
-    const newQuantity = inventory.quantity + quantityChange;
+      if (!inventory) {
+        throw new Error("INVENTORY_NOT_FOUND");
+      }
 
-    if (newQuantity < inventory.reserved) {
       throw new Error("INSUFFICIENT_STOCK");
     }
 
-    return await tx.inventory.update({
-      where: { productId },
-      data: {
-        quantity: newQuantity,
-      },
-    });
+    return updatedInventory[0];
   });
 };
+
 
 export const reserveStock = async (productId, quantity) => {
   if (!Number.isInteger(quantity) || quantity <= 0) {
